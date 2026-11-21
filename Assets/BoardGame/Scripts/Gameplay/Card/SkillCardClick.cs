@@ -1,6 +1,8 @@
+
 using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.EventSystems;
+using TMPro;
 
 public class SkillCardClick : MonoBehaviour
 {
@@ -11,12 +13,41 @@ public class SkillCardClick : MonoBehaviour
     private static int lastClickFrame = -1;
     private static int selectedDestroyerIndex = -1;
     private static int selectingPlayer = -1;
+    private static SkillDestroyerCamera activeCamera;
+
+    private TMP_Text skillText;
+    private bool revealed;
 
     public void Setup(int owner, int index, int skill)
     {
         ownerPlayer = owner;
         skillIndex = index;
         skillId = skill;
+
+        skillText = GetComponentInChildren<TMP_Text>();
+
+        BoardGameManager game = BoardGameManager.Instance;
+
+        if (game != null && skillText != null)
+        {
+            bool isOpponent =
+                ownerPlayer != game.GetLocalPlayerNumber();
+
+            skillText.text = isOpponent
+                ? "?"
+                : BoardGameManager.GetSkillName(skillId);
+        }
+    }
+
+    public void RevealCard()
+    {
+        revealed = true;
+
+        if (skillText != null)
+        {
+            skillText.text =
+                BoardGameManager.GetSkillName(skillId);
+        }
     }
 
     private void Update()
@@ -29,10 +60,12 @@ public class SkillCardClick : MonoBehaviour
             return;
 
         BoardGameManager game = BoardGameManager.Instance;
+
         if (game == null || !game.IsSpawned)
             return;
 
         int localPlayer = game.GetLocalPlayerNumber();
+
         if (localPlayer < 0)
             return;
 
@@ -40,53 +73,103 @@ public class SkillCardClick : MonoBehaviour
             EventSystem.current.IsPointerOverGameObject())
             return;
 
-        Vector2 mousePosition = Mouse.current.position.ReadValue();
+        Camera cam = FindLocalCamera(localPlayer);
 
-        foreach (Camera cam in Camera.allCameras)
+        if (cam == null)
+            return;
+
+        Ray ray = cam.ScreenPointToRay(
+            Mouse.current.position.ReadValue()
+        );
+
+        RaycastHit[] hits = Physics.RaycastAll(
+            ray,
+            1000f,
+            ~0,
+            QueryTriggerInteraction.Collide
+        );
+
+        SkillCardClick nearestCard = null;
+        float nearestDistance = float.PositiveInfinity;
+
+        foreach (RaycastHit hit in hits)
         {
-            if (cam == null || !cam.isActiveAndEnabled)
+            SkillCardClick clickedCard =
+                hit.collider.GetComponentInParent<SkillCardClick>();
+
+            if (clickedCard == null ||
+                hit.distance >= nearestDistance)
                 continue;
 
-            Ray ray = cam.ScreenPointToRay(mousePosition);
-            RaycastHit[] hits = Physics.RaycastAll(
-                ray, 1000f, ~0, QueryTriggerInteraction.Collide);
-
-            SkillCardClick nearestCard = null;
-            float nearestDistance = float.PositiveInfinity;
-
-            foreach (RaycastHit hit in hits)
-            {
-                SkillCardClick clickedCard =
-                    hit.collider.GetComponentInParent<SkillCardClick>();
-
-                if (clickedCard == null || hit.distance >= nearestDistance)
-                    continue;
-
-                nearestCard = clickedCard;
-                nearestDistance = hit.distance;
-            }
-
-            if (nearestCard == this)
-            {
-                lastClickFrame = Time.frameCount;
-                HandleClick(game, localPlayer);
-                return;
-            }
+            nearestCard = clickedCard;
+            nearestDistance = hit.distance;
         }
+
+        if (nearestCard != this)
+            return;
+
+        lastClickFrame = Time.frameCount;
+
+        HandleClick(game, localPlayer);
     }
 
-    private void HandleClick(BoardGameManager game, int localPlayer)
+    private Camera FindLocalCamera(int localPlayer)
+    {
+        string playerName =
+            localPlayer == 0 ? "Player1" : "Player2";
+
+        OnlinePlayerCamera[] controllers =
+            FindObjectsByType<OnlinePlayerCamera>(
+                FindObjectsSortMode.None
+            );
+
+        foreach (OnlinePlayerCamera controller in controllers)
+        {
+            string objectName = controller.gameObject.name.Replace(" ", "");
+
+            if (objectName != playerName)
+                continue;
+
+            Camera cam =
+                controller.GetComponentInChildren<Camera>(true);
+
+            if (cam != null && cam.isActiveAndEnabled)
+                return cam;
+        }
+
+        return null;
+    }
+
+    private SkillDestroyerCamera FindDestroyerCamera(
+        int localPlayer)
+    {
+        SkillDestroyerCamera[] controllers =
+            FindObjectsByType<SkillDestroyerCamera>(
+                FindObjectsSortMode.None
+            );
+
+        string playerName =
+            localPlayer == 0 ? "Player1" : "Player2";
+
+        foreach (SkillDestroyerCamera controller in controllers)
+        {
+            if (controller.gameObject.name.Replace(" ", "") ==
+                playerName)
+                return controller;
+        }
+
+        return null;
+    }
+
+    private void HandleClick(
+        BoardGameManager game,
+        int localPlayer)
     {
         if (!game.GameStarted.Value ||
             !game.TargetSelected.Value ||
             game.RoundEnded.Value ||
-            game.GameFinished.Value)
-        {
-            CancelSelection();
-            return;
-        }
-
-        if (game.IsLocalPlayerBlocked())
+            game.GameFinished.Value ||
+            game.IsLocalPlayerBlocked())
         {
             CancelSelection();
             return;
@@ -98,32 +181,33 @@ public class SkillCardClick : MonoBehaviour
             if (!game.IsMyTurn() || game.ShopOpen.Value)
             {
                 CancelSelection();
-            }
-            else
-            {
-                if (ownerPlayer != localPlayer)
-                {
-                    Debug.Log(
-                        "SKILL DESTROYER TARGET SELECTED | " +
-                        BoardGameManager.GetSkillName(skillId));
-
-                    game.DestroyOpponentSkillRpc(
-                        selectedDestroyerIndex, skillIndex);
-
-                    CancelSelection();
-                    return;
-                }
-
-                if (skillIndex == selectedDestroyerIndex)
-                {
-                    CancelSelection();
-                    Debug.Log("SKILL DESTROYER SELECTION CANCELLED");
-                    return;
-                }
-
-                Debug.Log("SELECT AN OPPONENT SKILL CARD");
                 return;
             }
+
+            if (ownerPlayer != localPlayer)
+            {
+                if (activeCamera != null)
+                {
+                    activeCamera.ConfirmSelection(
+                        this,
+                        selectedDestroyerIndex,
+                        skillIndex
+                    );
+                }
+
+                selectedDestroyerIndex = -1;
+                selectingPlayer = -1;
+                activeCamera = null;
+                return;
+            }
+
+            if (skillIndex == selectedDestroyerIndex)
+            {
+                CancelSelection();
+                return;
+            }
+
+            return;
         }
 
         if (ownerPlayer != localPlayer)
@@ -131,67 +215,80 @@ public class SkillCardClick : MonoBehaviour
 
         if (skillId == (int)SkillType.TargetBreaker)
         {
-            if (game.TargetNumber.Value <= 3)
-                return;
+            if (game.TargetNumber.Value > 3)
+                game.UseTargetBreakerRpc(skillIndex);
 
-            Debug.Log("TARGET BREAKER REQUESTED | Player: " +
-                      (localPlayer + 1));
-            game.UseTargetBreakerRpc(skillIndex);
             return;
         }
 
         if (skillId == (int)SkillType.DoubleDraw)
         {
-            Debug.Log("DOUBLE DRAW REQUESTED | Player: " +
-                      (localPlayer + 1));
             game.UseDoubleDrawRpc(skillIndex);
             return;
         }
 
         if (skillId == (int)SkillType.TurnBlock)
         {
-            Debug.Log("TURN BLOCK REQUESTED | Player: " +
-                      (localPlayer + 1));
             game.UseTurnBlockRpc(skillIndex);
             return;
         }
 
         if (skillId == (int)SkillType.TotalBooster)
         {
-            Debug.Log("TOTAL BOOSTER REQUESTED | Player: " +
-                      (localPlayer + 1));
             game.UseTotalBoosterRpc(skillIndex);
             return;
         }
 
-        // Other skills require your turn and a closed shop.
         if (!game.IsMyTurn() || game.ShopOpen.Value)
             return;
 
         if (skillId == (int)SkillType.SecondChance)
         {
-            Debug.Log("SECOND CHANCE REQUESTED | Player: " +
-                      (localPlayer + 1));
             game.UseSecondChanceRpc(skillIndex);
             return;
         }
 
-        Debug.Log(
-            "SKILL CLICKED | Player: " + (ownerPlayer + 1) +
-            " | Skill: " + BoardGameManager.GetSkillName(skillId) +
-            " | Index: " + skillIndex);
-
         if (skillId == (int)SkillType.SkillDestroyer)
         {
+            int opponentCount = localPlayer == 0
+                ? game.Player2OwnedSkills.Count
+                : game.Player1OwnedSkills.Count;
+
+            if (opponentCount == 0)
+            {
+                Debug.Log("Opponent has no skills to destroy.");
+                return;
+            }
+
+            SkillDestroyerCamera controller =
+                FindDestroyerCamera(localPlayer);
+
+            if (controller == null ||
+                !controller.BeginSelection())
+            {
+                Debug.LogWarning(
+                    "Skill Destroyer camera is not configured."
+                );
+                return;
+            }
+
             selectedDestroyerIndex = skillIndex;
             selectingPlayer = localPlayer;
-            Debug.Log("SKILL DESTROYER READY | CLICK AN OPPONENT SKILL CARD");
+            activeCamera = controller;
+
+            Debug.Log(
+                "SKILL DESTROYER: Select an opponent card."
+            );
         }
     }
 
     private static void CancelSelection()
     {
+        if (activeCamera != null)
+            activeCamera.CancelSelection();
+
         selectedDestroyerIndex = -1;
         selectingPlayer = -1;
+        activeCamera = null;
     }
 }

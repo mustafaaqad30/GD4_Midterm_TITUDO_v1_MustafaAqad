@@ -6,6 +6,7 @@ using Unity.Services.Authentication;
 using Unity.Services.Authentication.PlayerAccounts;
 using Unity.Services.Core;
 using UnityEngine;
+using UnityEngine.SceneManagement;
 using UnityEngine.UI;
 
 public class PlayerLoginManager : MonoBehaviour
@@ -20,12 +21,16 @@ public class PlayerLoginManager : MonoBehaviour
     [Header("Login")]
     [SerializeField] private TMP_Text loginStatusText;
     [SerializeField] private Button unityLoginButton;
+    [SerializeField] private Button guestLoginButton;
 
     [Header("Name")]
     [SerializeField] private TMP_InputField nameInput;
     [SerializeField] private TMP_Text nameStatusText;
     [SerializeField] private Button doneButton;
     [SerializeField] private Button randomNameButton;
+
+    [Header("Tutorial")]
+    [SerializeField] private string tutorialSceneName = "Tutorial";
 
     public string PlayerName { get; private set; } = "";
 
@@ -46,30 +51,32 @@ public class PlayerLoginManager : MonoBehaviour
         PlayerSession.Clear();
 
         ShowOnly(loginPanel);
-
-        if (loginStatusText != null)
-            loginStatusText.text = "Initializing...";
+        SetLoginStatus("Initializing...");
 
         if (unityLoginButton != null)
         {
             unityLoginButton.interactable = false;
             unityLoginButton.onClick.AddListener(
-                OnUnityLoginClicked
-            );
+                OnUnityLoginClicked);
+        }
+
+        if (guestLoginButton != null)
+        {
+            guestLoginButton.interactable = false;
+            guestLoginButton.onClick.AddListener(
+                OnGuestLoginClicked);
         }
 
         if (doneButton != null)
         {
             doneButton.onClick.AddListener(
-                OnDoneClicked
-            );
+                OnDoneClicked);
         }
 
         if (randomNameButton != null)
         {
             randomNameButton.onClick.AddListener(
-                GenerateRandomName
-            );
+                GenerateRandomName);
         }
 
         try
@@ -85,7 +92,6 @@ public class PlayerLoginManager : MonoBehaviour
 
             initialized = true;
 
-            // Restore an existing Authentication session.
             if (AuthenticationService.Instance.IsSignedIn)
             {
                 await CheckPlayerNameAsync();
@@ -106,6 +112,10 @@ public class PlayerLoginManager : MonoBehaviour
         }
     }
 
+    // =====================================
+    // RESTORE SESSION
+    // =====================================
+
     private async Task RestoreSessionAsync()
     {
         try
@@ -120,13 +130,56 @@ public class PlayerLoginManager : MonoBehaviour
         catch (Exception e)
         {
             Debug.LogWarning(
-                "[Login] Could not restore session: " +
-                e.Message
-            );
+                "[Login] Session restore failed: " +
+                e.Message);
 
             ShowLogin();
         }
     }
+
+    // =====================================
+    // GUEST LOGIN
+    // =====================================
+
+    private void OnGuestLoginClicked()
+    {
+        _ = LoginAsGuestAsync();
+    }
+
+    private async Task LoginAsGuestAsync()
+    {
+        if (!initialized || busy)
+            return;
+
+        busy = true;
+        SetLoginButtons(false);
+
+        SetLoginStatus("Signing in as guest...");
+
+        try
+        {
+            if (!AuthenticationService.Instance.IsSignedIn)
+            {
+                await AuthenticationService.Instance
+                    .SignInAnonymouslyAsync();
+            }
+
+            await CheckPlayerNameAsync();
+        }
+        catch (Exception e)
+        {
+            ShowLoginError(e);
+        }
+        finally
+        {
+            busy = false;
+            SetLoginButtons(initialized);
+        }
+    }
+
+    // =====================================
+    // UNITY LOGIN
+    // =====================================
 
     private void OnUnityLoginClicked()
     {
@@ -139,9 +192,7 @@ public class PlayerLoginManager : MonoBehaviour
             return;
 
         busy = true;
-
-        if (unityLoginButton != null)
-            unityLoginButton.interactable = false;
+        SetLoginButtons(false);
 
         SetLoginStatus("Opening Unity login...");
 
@@ -157,14 +208,17 @@ public class PlayerLoginManager : MonoBehaviour
                     .StartSignInAsync();
 
                 SetLoginStatus(
-                    "Complete sign-in in your browser..."
-                );
+                    "Complete sign-in in your browser...");
             }
         }
         catch (Exception e)
         {
-            busy = false;
             ShowLoginError(e);
+        }
+        finally
+        {
+            busy = false;
+            SetLoginButtons(initialized);
         }
     }
 
@@ -189,8 +243,7 @@ public class PlayerLoginManager : MonoBehaviour
 
             await AuthenticationService.Instance
                 .SignInWithUnityAsync(
-                    PlayerAccountService.Instance.AccessToken
-                );
+                    PlayerAccountService.Instance.AccessToken);
 
             loginCompleted = true;
 
@@ -204,34 +257,42 @@ public class PlayerLoginManager : MonoBehaviour
         finally
         {
             busy = false;
-
-            if (unityLoginButton != null)
-                unityLoginButton.interactable = true;
+            SetLoginButtons(initialized);
         }
     }
 
+    // =====================================
+    // PLAYER NAME
+    // =====================================
+
     private async Task CheckPlayerNameAsync()
     {
-        string savedName =
-            await AuthenticationService.Instance
-                .GetPlayerNameAsync(false);
-
-        if (string.IsNullOrWhiteSpace(savedName))
+        try
         {
-            PlayerName = "";
+            string savedName =
+                await AuthenticationService.Instance
+                    .GetPlayerNameAsync(false);
 
-            ShowOnly(namePanel);
-
-            if (nameStatusText != null)
+            if (string.IsNullOrWhiteSpace(savedName))
             {
-                nameStatusText.text =
-                    "Choose your player name";
+                PlayerName = "";
+
+                ShowOnly(namePanel);
+
+                if (nameStatusText != null)
+                    nameStatusText.text =
+                        "Choose your player name";
+            }
+            else
+            {
+                PlayerName = savedName;
+                CompleteLogin();
             }
         }
-        else
+        catch (Exception e)
         {
-            PlayerName = savedName;
-            OpenMainMenu();
+            Debug.LogException(e);
+            ShowLoginError(e);
         }
     }
 
@@ -252,10 +313,8 @@ public class PlayerLoginManager : MonoBehaviour
             requestedName.Contains(" "))
         {
             if (nameStatusText != null)
-            {
                 nameStatusText.text =
                     "Use 3-16 characters without spaces.";
-            }
 
             return;
         }
@@ -274,17 +333,15 @@ public class PlayerLoginManager : MonoBehaviour
                 await AuthenticationService.Instance
                     .UpdatePlayerNameAsync(requestedName);
 
-            OpenMainMenu();
+            CompleteLogin();
         }
         catch (Exception e)
         {
             Debug.LogException(e);
 
             if (nameStatusText != null)
-            {
                 nameStatusText.text =
                     "Could not save name. Try again.";
-            }
         }
         finally
         {
@@ -318,26 +375,78 @@ public class PlayerLoginManager : MonoBehaviour
             UnityEngine.Random.Range(10, 99);
     }
 
-    private void OpenMainMenu()
+    // =====================================
+    // LOGIN COMPLETE + TUTORIAL
+    // =====================================
+
+    private void CompleteLogin()
     {
         PlayerSession.SetPlayer(
             PlayerName,
-            AuthenticationService.Instance.PlayerId
-        );
+            AuthenticationService.Instance.PlayerId);
 
+        string tutorialKey =
+            GetTutorialKey();
+
+        bool tutorialCompleted =
+            PlayerPrefs.GetInt(tutorialKey, 0) == 1;
+
+        if (!tutorialCompleted)
+        {
+            Debug.Log(
+                "[Login] Starting tutorial for: " +
+                PlayerName);
+
+            SceneManager.LoadScene(tutorialSceneName);
+        }
+        else
+        {
+            OpenMainMenu();
+        }
+    }
+
+    private string GetTutorialKey()
+    {
+        return "TITUDO_TutorialCompleted_" +
+            AuthenticationService.Instance.PlayerId;
+    }
+
+    // Call this when the tutorial is completed.
+    public static void MarkTutorialCompleted(string playerId)
+    {
+        if (string.IsNullOrWhiteSpace(playerId))
+            return;
+
+        string key =
+            "TITUDO_TutorialCompleted_" + playerId;
+
+        PlayerPrefs.SetInt(key, 1);
+        PlayerPrefs.Save();
+
+        Debug.Log(
+            "[Tutorial] Completed for player: " +
+            playerId);
+    }
+
+    private void OpenMainMenu()
+    {
         ShowOnly(mainMenuPanel);
 
         Debug.Log("[Login] Welcome: " + PlayerName);
     }
 
+    // =====================================
+    // UI HELPERS
+    // =====================================
+
     private void ShowLogin()
     {
         ShowOnly(loginPanel);
 
-        SetLoginStatus("Sign in with Unity to continue.");
+        SetLoginStatus(
+            "Sign in with Unity or continue as guest.");
 
-        if (unityLoginButton != null)
-            unityLoginButton.interactable = initialized;
+        SetLoginButtons(initialized);
     }
 
     private void ShowLoginError(Exception e)
@@ -347,13 +456,20 @@ public class PlayerLoginManager : MonoBehaviour
         ShowOnly(loginPanel);
 
         SetLoginStatus(
-            "Login failed. Please try again."
-        );
+            "Login failed. Please try again.");
 
-        if (unityLoginButton != null)
-            unityLoginButton.interactable = initialized;
+        SetLoginButtons(initialized);
 
         busy = false;
+    }
+
+    private void SetLoginButtons(bool interactable)
+    {
+        if (unityLoginButton != null)
+            unityLoginButton.interactable = interactable;
+
+        if (guestLoginButton != null)
+            guestLoginButton.interactable = interactable;
     }
 
     private void SetLoginStatus(string message)
@@ -383,25 +499,20 @@ public class PlayerLoginManager : MonoBehaviour
         }
 
         if (unityLoginButton != null)
-        {
             unityLoginButton.onClick.RemoveListener(
-                OnUnityLoginClicked
-            );
-        }
+                OnUnityLoginClicked);
+
+        if (guestLoginButton != null)
+            guestLoginButton.onClick.RemoveListener(
+                OnGuestLoginClicked);
 
         if (doneButton != null)
-        {
             doneButton.onClick.RemoveListener(
-                OnDoneClicked
-            );
-        }
+                OnDoneClicked);
 
         if (randomNameButton != null)
-        {
             randomNameButton.onClick.RemoveListener(
-                GenerateRandomName
-            );
-        }
+                GenerateRandomName);
 
         if (Instance == this)
             Instance = null;

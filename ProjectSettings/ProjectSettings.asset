@@ -928,11 +928,11 @@ PlayerSettings:
   captureStartupLogs: {}
   activeInputHandler: 2
   windowsGamepadBackendHint: 0
-  cloudProjectId: abcbd853-a591-4922-a626-5a4f32dc33fb
+  cloudProjectId: 4cd996d4-87b2-405d-b334-70b3aa971c92
   framebufferDepthMemorylessMode: 0
   qualitySettingsNames: []
   projectName: BoardGame4
-  organizationId: aqadmustafa
+  organizationId: s12341075
   cloudEnabled: 0
   legacyClampBlendShapeWeights: 0
   hmiLoadingImage: {fileID: 0}

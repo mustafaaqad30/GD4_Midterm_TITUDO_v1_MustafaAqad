@@ -13,6 +13,7 @@ public class RoundShopSystem : MonoBehaviour
 
     [Header("Skill Cards")]
     [SerializeField] private TMP_Text[] skillNames = new TMP_Text[3];
+    [SerializeField] private TMP_Text[] skillDescriptions = new TMP_Text[3];
     [SerializeField] private TMP_Text[] skillPrices = new TMP_Text[3];
     [SerializeField] private Button[] buyButtons = new Button[3];
     [SerializeField] private Button refreshButton;
@@ -91,6 +92,13 @@ public class RoundShopSystem : MonoBehaviour
                     : "No Skill";
             }
 
+            if (i < skillDescriptions.Length &&
+                skillDescriptions[i] != null)
+            {
+                skillDescriptions[i].text =
+                    GetSkillDescription(skillId);
+            }
+
             if (i < skillPrices.Length && skillPrices[i] != null)
             {
                 skillPrices[i].text = cost >= 0
@@ -105,6 +113,33 @@ public class RoundShopSystem : MonoBehaviour
                     cost >= 0 &&
                     mana >= cost;
             }
+        }
+    }
+
+    private static string GetSkillDescription(int skillId)
+    {
+        switch (skillId)
+        {
+            case 0:
+                return "Destroy one random hidden skill card of your choice from your opponent.";
+
+            case 1:
+                return "Reduce the target number by 3.";
+
+            case 2:
+                return "Draw one additional number card immediately.";
+
+            case 3:
+                return "Block your opponent's next turn and prevent skill usage until the turn is skipped.";
+
+            case 4:
+                return "Add 1 to 5 points to your opponent's total. If they exceed the target, they lose the round.";
+
+            case 5:
+                return "Protect yourself from one draw that would exceed the target.";
+
+            default:
+                return "";
         }
     }
 

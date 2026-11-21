@@ -21,31 +21,51 @@ public class RelayConnectionManager : MonoBehaviour
 
     private NetworkManager networkManager;
     private UnityTransport transport;
+    private GameVoiceChat voiceChat;
+
     private bool isBusy;
+    private bool isLeaving;
+    private bool callbacksRegistered;
 
     private void Awake()
     {
         if (Instance != null && Instance != this)
         {
-            Debug.LogError("Duplicate RelayConnectionManager detected.");
-            enabled = false;
+            Debug.LogWarning("Duplicate RelayConnectionManager detected.");
+            Destroy(gameObject);
             return;
         }
 
         Instance = this;
-
-        // Keep the NetworkManager alive between scenes.
         DontDestroyOnLoad(gameObject);
+
+        voiceChat = GetComponent<GameVoiceChat>();
+
+        if (voiceChat == null)
+            voiceChat = gameObject.AddComponent<GameVoiceChat>();
     }
 
     private void Start()
     {
-        networkManager = NetworkManager.Singleton;
+        InitializeNetworkReferences();
+    }
 
-        if (networkManager == null)
+    private bool InitializeNetworkReferences()
+    {
+        NetworkManager current = NetworkManager.Singleton;
+
+        if (current == null)
         {
             SetStatus("NetworkManager not found.");
-            return;
+            return false;
+        }
+
+        if (networkManager != current)
+        {
+            UnregisterCallbacks();
+
+            networkManager = current;
+            transport = null;
         }
 
         transport = networkManager.NetworkConfig.NetworkTransport
@@ -54,11 +74,17 @@ public class RelayConnectionManager : MonoBehaviour
         if (transport == null)
         {
             SetStatus("UnityTransport not found.");
-            return;
+            return false;
         }
 
-        networkManager.OnClientConnectedCallback += OnClientConnected;
-        networkManager.OnClientDisconnectCallback += OnClientDisconnected;
+        if (!callbacksRegistered)
+        {
+            networkManager.OnClientConnectedCallback += OnClientConnected;
+            networkManager.OnClientDisconnectCallback += OnClientDisconnected;
+            callbacksRegistered = true;
+        }
+
+        return true;
     }
 
     public async void CreateRoom()
@@ -84,6 +110,32 @@ public class RelayConnectionManager : MonoBehaviour
         }
     }
 
+    private bool CanStartConnection()
+    {
+        if (isBusy || isLeaving)
+        {
+            SetStatus("Please wait for the current operation.");
+            return false;
+        }
+
+        if (!InitializeNetworkReferences())
+            return false;
+
+        if (networkManager.IsListening)
+        {
+            SetStatus("Already connected. Leave the room first.");
+            return false;
+        }
+
+        if (networkManager.ShutdownInProgress)
+        {
+            SetStatus("Connection is shutting down. Please wait.");
+            return false;
+        }
+
+        return true;
+    }
+
     private async Task CreateRoomAsync()
     {
         if (!CanStartConnection())
@@ -96,38 +148,34 @@ public class RelayConnectionManager : MonoBehaviour
         {
             await InitializeServicesAsync();
 
-            // One additional player can join the host.
             Allocation allocation =
                 await RelayService.Instance.CreateAllocationAsync(1);
 
             transport.SetRelayServerData(
-                AllocationUtils.ToRelayServerData(allocation, "dtls")
-            );
+                AllocationUtils.ToRelayServerData(allocation, "dtls"));
 
-            JoinCode =
+            string code =
                 await RelayService.Instance.GetJoinCodeAsync(
-                    allocation.AllocationId
-                );
+                    allocation.AllocationId);
 
-            OnJoinCodeChanged?.Invoke(JoinCode);
-
-            bool started = networkManager.StartHost();
-
-            if (!started)
+            if (!networkManager.StartHost())
             {
-                JoinCode = "";
-                OnJoinCodeChanged?.Invoke("");
                 SetStatus("Failed to start host.");
                 return;
             }
 
+            JoinCode = code;
+            OnJoinCodeChanged?.Invoke(JoinCode);
+
             SetStatus("Room created. Code: " + JoinCode);
-            Debug.Log("RELAY ROOM CREATED: " + JoinCode);
+            Debug.Log("[Relay] HOST CREATED: " + JoinCode);
+
+            StartVoice();
         }
-        catch (Exception exception)
+        catch (Exception ex)
         {
-            Debug.LogException(exception);
-            SetStatus("Create room failed: " + exception.Message);
+            Debug.LogException(ex);
+            SetStatus("Create room failed: " + ex.Message);
         }
         finally
         {
@@ -144,7 +192,7 @@ public class RelayConnectionManager : MonoBehaviour
 
         if (string.IsNullOrWhiteSpace(code))
         {
-            SetStatus("Enter a room code.");
+            SetStatus("Please enter a room code.");
             return;
         }
 
@@ -159,23 +207,31 @@ public class RelayConnectionManager : MonoBehaviour
                 await RelayService.Instance.JoinAllocationAsync(code);
 
             transport.SetRelayServerData(
-                AllocationUtils.ToRelayServerData(allocation, "dtls")
-            );
+                AllocationUtils.ToRelayServerData(allocation, "dtls"));
 
-            bool started = networkManager.StartClient();
-
-            if (!started)
+            if (!networkManager.StartClient())
             {
                 SetStatus("Failed to start client.");
                 return;
             }
 
+            JoinCode = code;
+            OnJoinCodeChanged?.Invoke(JoinCode);
+
             SetStatus("Connecting to room...");
         }
-        catch (Exception exception)
+        catch (RelayServiceException ex)
         {
-            Debug.LogException(exception);
-            SetStatus("Join room failed: " + exception.Message);
+            Debug.LogWarning("[Relay] Join failed: " + ex.Message);
+
+            // The service error is preserved in the Console
+            // for accurate diagnosis.
+            SetStatus("Unable to join room. Check the code and host connection.");
+        }
+        catch (Exception ex)
+        {
+            Debug.LogException(ex);
+            SetStatus("Join room failed: " + ex.Message);
         }
         finally
         {
@@ -183,46 +239,7 @@ public class RelayConnectionManager : MonoBehaviour
         }
     }
 
-    private bool CanStartConnection()
-    {
-        if (isBusy)
-        {
-            SetStatus("Please wait...");
-            return false;
-        }
-
-        if (networkManager == null || transport == null)
-        {
-            SetStatus("Network system is not ready.");
-            return false;
-        }
-
-        if (networkManager.IsListening ||
-            networkManager.ShutdownInProgress)
-        {
-            SetStatus("Already connected or shutting down.");
-            return false;
-        }
-
-        return true;
-    }
-
     private void OnClientConnected(ulong clientId)
-    {
-        if (networkManager.IsHost)
-        {
-            SetStatus(
-                "Players connected: " +
-                networkManager.ConnectedClients.Count + "/2"
-            );
-        }
-        else if (clientId == networkManager.LocalClientId)
-        {
-            SetStatus("Connected to room!");
-        }
-    }
-
-    private void OnClientDisconnected(ulong clientId)
     {
         if (networkManager == null)
             return;
@@ -230,15 +247,113 @@ public class RelayConnectionManager : MonoBehaviour
         if (networkManager.IsHost)
         {
             SetStatus(
-                "Player disconnected. Players: " +
-                networkManager.ConnectedClients.Count + "/2"
-            );
+                "Players connected: " +
+                networkManager.ConnectedClients.Count + "/2");
         }
-        else if (!networkManager.IsListening)
+        else if (clientId == networkManager.LocalClientId)
+        {
+            SetStatus("Connected to room!");
+            StartVoice();
+        }
+    }
+
+    private void OnClientDisconnected(ulong clientId)
+    {
+        if (networkManager == null || isLeaving)
+            return;
+
+        if (networkManager.IsHost)
         {
             SetStatus(
-                "Disconnected: " + networkManager.DisconnectReason
-            );
+                "Player disconnected. Players: " +
+                networkManager.ConnectedClients.Count + "/2");
+        }
+        else if (clientId == networkManager.LocalClientId)
+        {
+            string reason = networkManager.DisconnectReason;
+
+            LeaveVoice();
+            ClearJoinCode();
+
+            SetStatus(
+                string.IsNullOrEmpty(reason)
+                    ? "Disconnected from room."
+                    : "Disconnected: " + reason);
+        }
+    }
+
+    private void StartVoice()
+    {
+        if (voiceChat != null &&
+            !string.IsNullOrEmpty(JoinCode))
+        {
+            voiceChat.JoinRoom(JoinCode);
+        }
+    }
+
+    private void LeaveVoice()
+    {
+        if (voiceChat != null)
+            voiceChat.LeaveRoom();
+    }
+
+    private void ClearJoinCode()
+    {
+        JoinCode = "";
+        OnJoinCodeChanged?.Invoke("");
+    }
+
+    public async void LeaveRoom()
+    {
+        if (isLeaving || isBusy)
+        {
+            SetStatus("Please wait...");
+            return;
+        }
+
+        isLeaving = true;
+        SetStatus("Leaving room...");
+
+        try
+        {
+            LeaveVoice();
+
+            if (InitializeNetworkReferences())
+            {
+                if (networkManager.IsListening ||
+                    networkManager.ShutdownInProgress)
+                {
+                    if (!networkManager.ShutdownInProgress)
+                        networkManager.Shutdown();
+
+                    float timeout = Time.realtimeSinceStartup + 10f;
+
+                    while (networkManager != null &&
+                           (networkManager.IsListening ||
+                            networkManager.ShutdownInProgress))
+                    {
+                        if (Time.realtimeSinceStartup >= timeout)
+                        {
+                            SetStatus("Shutdown timed out. Restart may be required.");
+                            return;
+                        }
+
+                        await Task.Yield();
+                    }
+                }
+            }
+
+            ClearJoinCode();
+            SetStatus("Not connected");
+        }
+        catch (Exception ex)
+        {
+            Debug.LogException(ex);
+            SetStatus("Leave room failed: " + ex.Message);
+        }
+        finally
+        {
+            isLeaving = false;
         }
     }
 
@@ -249,13 +364,21 @@ public class RelayConnectionManager : MonoBehaviour
         Debug.Log("[Relay] " + message);
     }
 
+    private void UnregisterCallbacks()
+    {
+        if (networkManager == null || !callbacksRegistered)
+            return;
+
+        networkManager.OnClientConnectedCallback -= OnClientConnected;
+        networkManager.OnClientDisconnectCallback -= OnClientDisconnected;
+
+        callbacksRegistered = false;
+    }
+
     private void OnDestroy()
     {
-        if (networkManager != null)
-        {
-            networkManager.OnClientConnectedCallback -= OnClientConnected;
-            networkManager.OnClientDisconnectCallback -= OnClientDisconnected;
-        }
+        LeaveVoice();
+        UnregisterCallbacks();
 
         if (Instance == this)
             Instance = null;

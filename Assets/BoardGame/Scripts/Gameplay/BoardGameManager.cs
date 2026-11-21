@@ -104,6 +104,9 @@ public class BoardGameManager : NetworkBehaviour
 
     private bool purchasedThisTurn;
 
+    // Each player starts the match with 2 Mana. Their first turn grants no extra Mana.
+    private readonly bool[] hasStartedFirstTurn = new bool[2];
+
     private const int RefreshManaCost = 2;
 
     private static readonly int[] SkillManaCosts = { 3, 3, 4, 6, 5, 3 };
@@ -602,6 +605,9 @@ public class BoardGameManager : NetworkBehaviour
 
         }
 
+        hasStartedFirstTurn[0] = false;
+        hasStartedFirstTurn[1] = false;
+
         GameStarted.Value = true;
 
             CloseShop();
@@ -638,6 +644,8 @@ public class BoardGameManager : NetworkBehaviour
         FinalWinner.Value = -1;
 
 
+
+        RunTargetLottery(); // Reset the coin flip only when a NEW match starts.
 
         CreateDeck();
 
@@ -750,9 +758,8 @@ public class BoardGameManager : NetworkBehaviour
 
         RoundWinner.Value = -1;
 
-        TargetNumber.Value = 0;
-
-        TargetSelected.Value = false;
+        // Preserve TargetNumber and TargetSelected across rounds.
+        // Target-changing skills may still change the number during the match.
 
         Player1Total.Value = 0;
 
@@ -788,7 +795,21 @@ public class BoardGameManager : NetworkBehaviour
 
         consecutivePasses = 0;
 
-        RunTargetLottery();
+        // Round 1 waits for the single match coin flip and target proposals.
+        // All later rounds reuse the chosen target and coin result.
+        if (CurrentRound.Value > 1 && TargetSelected.Value)
+        {
+            DealStartingCards();
+
+            // Keep the coin-flip winner as the starting player.
+            int startingPlayer = TargetChooser.Value;
+            if (startingPlayer != 0 && startingPlayer != 1)
+                startingPlayer = 0;
+
+            CurrentTurn.Value = startingPlayer;
+            GrantTurnMana(startingPlayer);
+            OpenShop();
+        }
 
     }
 
@@ -865,10 +886,8 @@ public class BoardGameManager : NetworkBehaviour
         TargetSelected.Value = true;
         DealStartingCards();
         CurrentTurn.Value = winner; // Coin winner plays first.
-        // The first turn of the match uses the initial 2 Mana.
-        // In later rounds, this is a new turn and earns +2 Mana.
-        if (CurrentRound.Value > 1)
-            GrantTurnMana(winner);
+        // Register the coin winner's first turn without awarding extra Mana.
+        GrantTurnMana(winner);
         consecutivePasses = 0;
         OpenShop();
         Debug.Log("COIN FLIP: " + (result == 0 ? "Heads" : "Tails") +
@@ -1403,16 +1422,26 @@ public class BoardGameManager : NetworkBehaviour
 
     }
 
-    // Mana is awarded by the server only when a real turn begins.
-    // The first turn of the match is excluded (players already start with 2).
+    // First turn for EACH player uses their initial 2 Mana.
+    // Subsequent turns grant +2, capped at 20.
     private void GrantTurnMana(int playerNumber)
     {
         if (!IsServer || !GameStarted.Value || RoundEnded.Value || GameFinished.Value)
             return;
 
+        if (playerNumber < 0 || playerNumber > 1)
+            return;
+
+        if (!hasStartedFirstTurn[playerNumber])
+        {
+            hasStartedFirstTurn[playerNumber] = true;
+            Debug.Log("FIRST TURN | Player " + (playerNumber + 1) + " uses starting Mana");
+            return;
+        }
+
         if (playerNumber == 0)
             Player1Mana.Value = Mathf.Min(20, Player1Mana.Value + 2);
-        else if (playerNumber == 1)
+        else
             Player2Mana.Value = Mathf.Min(20, Player2Mana.Value + 2);
     }
 

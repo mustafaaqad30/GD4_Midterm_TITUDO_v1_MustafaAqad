@@ -37,8 +37,6 @@ public class GameUI : MonoBehaviour
     private int lastSelectionRound = -1;
     private bool targetSubmittedLocally;
 
-    private int lastCoinResultRound = -1;
-    private float coinResultHideAt = -1f;
 
     private BoardGameManager gameManager;
 
@@ -77,6 +75,7 @@ public class GameUI : MonoBehaviour
         ShowGamePanel();
 
         UpdateGameTexts();
+        UpdatePersistentCoinStatus();
         UpdateScores();
         UpdateMana();
         UpdateTargetSelection();
@@ -123,7 +122,7 @@ public class GameUI : MonoBehaviour
                     : gameManager.Player1VisibleTotal.Value;
 
             player1TotalText.text =
-                $"Player 1 Total: {displayedP1Total}";
+                $"{GetPlayerName(0)} Total: {displayedP1Total}";
         }
 
         if (player2TotalText != null)
@@ -134,7 +133,7 @@ public class GameUI : MonoBehaviour
                     : gameManager.Player2VisibleTotal.Value;
 
             player2TotalText.text =
-                $"Player 2 Total: {displayedP2Total}";
+                $"{GetPlayerName(1)} Total: {displayedP2Total}";
         }
 
         if (targetText != null)
@@ -165,6 +164,25 @@ public class GameUI : MonoBehaviour
             player2ScoreText.text =
                 $"{player2Name} - Score: {gameManager.Player2Score.Value}";
         }
+    }
+
+    // =====================================
+    // COIN RESULT: VISIBLE THROUGHOUT THE MATCH
+    // =====================================
+
+    private void UpdatePersistentCoinStatus()
+    {
+        if (coinFlipStatusText == null ||
+            !gameManager.TargetSelected.Value ||
+            gameManager.CoinResult.Value == -1)
+            return;
+
+        string side = gameManager.CoinResult.Value == 0
+            ? "Heads" : "Tails";
+
+        coinFlipStatusText.text =
+            $"Coin: {side} | {GetPlayerName(gameManager.TargetChooser.Value)} won" +
+            $" | Target: {gameManager.TargetNumber.Value}";
     }
 
     // =====================================
@@ -220,7 +238,7 @@ public class GameUI : MonoBehaviour
                 {
                     turnText.text =
                         "GAME FINISHED!\n" +
-                        $"PLAYER {winner + 1} WINS!";
+                        $"{GetPlayerName(winner)} WINS!";
                 }
                 else
                 {
@@ -252,7 +270,7 @@ public class GameUI : MonoBehaviour
                 {
                     turnText.text =
                         "ROUND ENDED!\n" +
-                        $"PLAYER {winner + 1} WINS! +10";
+                        $"{GetPlayerName(winner)} WINS! +10";
                 }
                 else
                 {
@@ -358,44 +376,9 @@ public class GameUI : MonoBehaviour
             return;
         }
 
-        // COIN RESULT TIMER
-
-        if (gameManager.CoinResult.Value != -1 &&
-            lastCoinResultRound != gameManager.CurrentRound.Value)
-        {
-            lastCoinResultRound =
-                gameManager.CurrentRound.Value;
-
-            coinResultHideAt =
-                Time.time +
-                Mathf.Max(0f, coinResultDisplaySeconds);
-        }
-
-        // NORMAL TURN
-
+        // NORMAL TURN. Coin status is updated separately every frame.
         HideTargetControls();
         ShowCoinControls(false);
-
-        if (coinFlipStatusText != null &&
-            gameManager.CoinResult.Value != -1 &&
-            Time.time < coinResultHideAt)
-        {
-            string side =
-                gameManager.CoinResult.Value == 0
-                    ? "Heads"
-                    : "Tails";
-
-            coinFlipStatusText.text =
-                "Coin: " + side +
-                " | Player " +
-                (gameManager.TargetChooser.Value + 1) +
-                " won | Target: " +
-                gameManager.TargetNumber.Value;
-        }
-        else if (coinFlipStatusText != null)
-        {
-            coinFlipStatusText.text = "";
-        }
 
         int localPlayer = gameManager.GetLocalPlayerNumber();
         int currentTurn = gameManager.CurrentTurn.Value;
@@ -403,19 +386,12 @@ public class GameUI : MonoBehaviour
         if (turnText == null)
             return;
 
-        if (currentTurn == 0)
+        if (currentTurn == 0 || currentTurn == 1)
         {
-            turnText.text =
-                localPlayer == 0
-                    ? "Your Turn - Player 1"
-                    : "Player 1 Turn";
-        }
-        else if (currentTurn == 1)
-        {
-            turnText.text =
-                localPlayer == 1
-                    ? "Your Turn - Player 2"
-                    : "Player 2 Turn";
+            string playerName = GetPlayerName(currentTurn);
+            turnText.text = localPlayer == currentTurn
+                ? $"Your Turn - {playerName}"
+                : $"{playerName}'s Turn";
         }
         else
         {
