@@ -30,8 +30,6 @@ public class OnlinePlayerCamera : MonoBehaviour
 
     private bool isLocalPlayerCamera = false;
     private bool setupComplete = false;
-
-    // Can be used by other gameplay systems.
     private bool externalCameraLock = false;
 
     private void Start()
@@ -70,18 +68,15 @@ public class OnlinePlayerCamera : MonoBehaviour
         if (BoardGameManager.Instance == null)
             return;
 
-        // Keep the camera still while selecting the target.
         if (!BoardGameManager.Instance.TargetSelected.Value)
             return;
 
-        // Lock the camera while the skill shop is open.
         if (skillShopPanel != null &&
             skillShopPanel.activeInHierarchy)
         {
             return;
         }
 
-        // Lock for special gameplay interactions.
         if (externalCameraLock)
             return;
 
@@ -97,13 +92,31 @@ public class OnlinePlayerCamera : MonoBehaviour
         Vector2 mouseDelta =
             Mouse.current.delta.ReadValue();
 
-        // Horizontal movement is relative to the
-        // player's original facing direction.
+        // Mouse Sensitivity.
+
+        float currentSensitivity =
+            mouseSensitivity *
+            MouseSensitivitySettings.SensitivityMultiplier;
+
+        // Invert Mouse X.
+
+        float horizontalDirection =
+            InvertMouseXSettings.Direction;
+
+        // Invert Mouse Y.
+
+        float verticalDirection =
+            InvertMouseYSettings.Direction;
+
+        // Horizontal movement.
+
         float yawOffset =
             Mathf.DeltaAngle(playerBaseYaw, targetYaw);
 
         yawOffset +=
-            mouseDelta.x * mouseSensitivity;
+            mouseDelta.x *
+            currentSensitivity *
+            horizontalDirection;
 
         yawOffset = Mathf.Clamp(
             yawOffset,
@@ -114,8 +127,11 @@ public class OnlinePlayerCamera : MonoBehaviour
         targetYaw = playerBaseYaw + yawOffset;
 
         // Vertical movement.
+
         targetPitch -=
-            mouseDelta.y * mouseSensitivity;
+            mouseDelta.y *
+            currentSensitivity *
+            verticalDirection;
 
         targetPitch = Mathf.Clamp(
             targetPitch,
@@ -123,22 +139,36 @@ public class OnlinePlayerCamera : MonoBehaviour
             maxLookAngle
         );
 
-        float smoothing =
-            1f - Mathf.Exp(
-                -lookSmoothness * Time.deltaTime
+        // Camera Smoothing Settings.
+
+        if (CameraSmoothingSettings.IsEnabled)
+        {
+            float smoothing =
+                1f - Mathf.Exp(
+                    -lookSmoothness * Time.deltaTime
+                );
+
+            smoothYaw = Mathf.LerpAngle(
+                smoothYaw,
+                targetYaw,
+                smoothing
             );
 
-        smoothYaw = Mathf.LerpAngle(
-            smoothYaw,
-            targetYaw,
-            smoothing
-        );
+            smoothPitch = Mathf.LerpAngle(
+                smoothPitch,
+                targetPitch,
+                smoothing
+            );
+        }
+        else
+        {
+            // Immediate camera movement.
 
-        smoothPitch = Mathf.LerpAngle(
-            smoothPitch,
-            targetPitch,
-            smoothing
-        );
+            smoothYaw = targetYaw;
+            smoothPitch = targetPitch;
+        }
+
+        // Apply camera rotation.
 
         transform.rotation = Quaternion.Euler(
             0f,
@@ -221,13 +251,11 @@ public class OnlinePlayerCamera : MonoBehaviour
         );
     }
 
-    // Lock/unlock the camera from another script.
     public void SetCameraLocked(bool locked)
     {
         externalCameraLock = locked;
     }
 
-    // Reset the camera to its initial direction.
     public void ResetCameraView()
     {
         targetYaw = playerBaseYaw;
